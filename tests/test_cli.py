@@ -100,6 +100,18 @@ class TestAdd(CliTestCase):
         self.cli("add", "two")
         self.assertEqual([t["id"] for t in self.store()["tasks"]], [1, 2])
 
+    def test_add_to_another_column(self):
+        self.cli("add", "doing it", "--status", "progress")
+        t = self.store()["tasks"][0]
+        self.assertEqual(t["status"], "progress")
+        self.assertFalse(t["done"])
+
+    def test_add_done_sets_both_fields(self):
+        self.cli("add", "finished", "--status", "done")
+        t = self.store()["tasks"][0]
+        self.assertEqual(t["status"], "done")
+        self.assertTrue(t["done"])
+
 
 class TestList(CliTestCase):
     def test_list_empty(self):
@@ -144,6 +156,53 @@ class TestToggle(CliTestCase):
 
     def test_missing_id_errors(self):
         p = self.run_cli("done", "99", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("99", p.stderr)
+
+
+class TestUpdate(CliTestCase):
+    def test_update_title_priority_and_due(self):
+        self.cli("add", "old")
+        self.assertEqual(self.cli("update", "1", "--title", "new",
+                                  "--priority", "high", "--due", "2026-05-01").strip(),
+                         "updated 1: new")
+        t = self.store()["tasks"][0]
+        self.assertEqual(t["title"], "new")
+        self.assertEqual(t["priority"], "high")
+        self.assertEqual(t["due"], "2026-05-01")
+
+    def test_update_status_moves_between_columns(self):
+        self.cli("add", "a")
+        self.cli("add", "b")
+        self.cli("update", "1", "--status", "progress")
+        t = next(t for t in self.store()["tasks"] if t["id"] == 1)
+        self.assertEqual(t["status"], "progress")
+        self.assertFalse(t["done"])
+        self.cli("update", "1", "--status", "done")
+        t = next(t for t in self.store()["tasks"] if t["id"] == 1)
+        self.assertTrue(t["done"])
+
+    def test_update_due_can_clear(self):
+        self.cli("add", "x", "--due", "2026-05-01")
+        self.cli("update", "1", "--due", "off")
+        self.assertIsNone(self.store()["tasks"][0]["due"])
+
+    def test_update_before_reorders(self):
+        self.cli("add", "a")
+        self.cli("add", "b")
+        self.cli("add", "c")
+        self.cli("update", "3", "--before", "1")
+        self.assertEqual([t["id"] for t in self.store()["tasks"]], [3, 1, 2])
+
+    def test_update_rejects_invalid_due(self):
+        self.cli("add", "x")
+        p = self.run_cli("update", "1", "--due", "nope", check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("invalid due date", p.stderr)
+        self.assertIsNone(self.store()["tasks"][0]["due"])
+
+    def test_update_missing_id_errors(self):
+        p = self.run_cli("update", "99", "--title", "x", check=False)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("99", p.stderr)
 

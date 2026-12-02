@@ -3,7 +3,7 @@ post_install() {
 Tasks is installed.
 
   tasks-gui        GTK4 GUI
-  tasks            CLI/TUI (tasks add/list/done/rm)
+  tasks            CLI/TUI (tasks add/update/list/done/rm)
 
 To add the launcher entry, the Omarchy menu row, the Super+Shift+T
 keybinding and the Tasks bar widget, run this as your normal user
@@ -12,7 +12,7 @@ keybinding and the Tasks bar widget, run this as your normal user
     tasks-setup-user
 
 Then launch Tasks with Super + Shift + T, or click the Tasks icon in
-the bar for the compact panel.
+the bar for the compact board.
 EOF
 }
 

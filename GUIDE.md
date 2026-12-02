@@ -119,6 +119,8 @@ tasks add "ship v1" -p high --due tomorrow
 tasks add "review PR" --due 2026-10-15
 tasks list                                      # not-done tasks
 tasks list --all                                # everything
+tasks update 2 --status progress                # move between columns
+tasks update 2 --due tomorrow --priority high   # change details
 tasks done 2                                    # -> moves to Done
 tasks open 2                                    # -> back to To Do
 tasks rm 3

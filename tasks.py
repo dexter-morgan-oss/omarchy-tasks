@@ -8,7 +8,9 @@ Storage: ~/.local/share/tasks/tasks.json   (respects $XDG_DATA_HOME)
 
 Usage:
     tasks                 launch the interactive TUI (default)
-    tasks add TITLE [-p high|med|low] [--due DATE]
+    tasks add TITLE [-p high|med|low] [--due DATE] [--status todo|progress|done]
+    tasks update ID [--title TITLE] [--priority ...] [--due DATE]
+                     [--status ...] [--before ID]
     tasks list [--all] [--done]
     tasks done ID
     tasks open ID
@@ -32,6 +34,7 @@ for _lib in (Path(__file__).resolve().parent, Path("/usr/lib/omarchy-tasks")):
 
 from taskstore import (
     PRIORITIES,
+    STATUSES,
     find_task,
     load,
     new_task,
@@ -76,7 +79,7 @@ def cmd_add(args, data: dict) -> None:
             die(f"invalid due date: {args.due!r} (use YYYY-MM-DD, today, or tomorrow)")
     else:
         due = None
-    t = new_task(data, args.title, args.priority, due)
+    t = new_task(data, args.title, args.priority, due, args.status)
     save(data)
     print(f"added {t['id']}: {t['title']}")
 
@@ -117,6 +120,56 @@ def cmd_toggle_state(args, data: dict, done: bool) -> None:
     t["status"] = "done" if done else "todo"
     save(data)
     print(f"{'done' if done else 'reopened'} {t['id']}: {t['title']}")
+
+
+def cmd_update(args, data: dict) -> None:
+    t = find_task(data, args.id)
+    if t is None:
+        die(f"no task with id {args.id}")
+
+    changed = False
+    if args.title is not None:
+        title = args.title.strip()
+        if not title:
+            die("title cannot be empty")
+        t["title"] = title
+        changed = True
+    if args.priority is not None:
+        t["priority"] = args.priority
+        changed = True
+    if args.due is not None:
+        due = parse_due(args.due)
+        if due is False:
+            die(f"invalid due date: {args.due!r} (use YYYY-MM-DD, today, tomorrow, or off)")
+        t["due"] = due
+        changed = True
+
+    if args.status is not None:
+        if t["status"] != args.status:
+            data["tasks"].remove(t)
+            last = -1
+            for i, other in enumerate(data["tasks"]):
+                if other["status"] == args.status:
+                    last = i
+            data["tasks"].insert(last + 1 if last >= 0 else len(data["tasks"]), t)
+        t["status"] = args.status
+        t["done"] = args.status == "done"
+        changed = True
+
+    if args.before is not None:
+        before = find_task(data, args.before)
+        if before is None:
+            die(f"no task with id {args.before}")
+        if before is not t:
+            data["tasks"].remove(t)
+            data["tasks"].insert(data["tasks"].index(before), t)
+            changed = True
+
+    if not changed:
+        die("nothing to update")
+
+    save(data)
+    print(f"updated {t['id']}: {t['title']}")
 
 
 def cmd_rm(args, data: dict) -> None:
@@ -407,6 +460,16 @@ def main(argv=None) -> None:
     p.add_argument("title")
     p.add_argument("-p", "--priority", choices=PRIORITIES, default="med")
     p.add_argument("--due", help="YYYY-MM-DD, today, or tomorrow")
+    p.add_argument("--status", choices=STATUSES, default="todo",
+                   help="initial column (default: todo)")
+
+    p = sub.add_parser("update", help="change a task")
+    p.add_argument("id", type=int)
+    p.add_argument("--title")
+    p.add_argument("--priority", choices=PRIORITIES)
+    p.add_argument("--due", help="YYYY-MM-DD, today, tomorrow, or off")
+    p.add_argument("--status", choices=STATUSES)
+    p.add_argument("--before", type=int, help="place before this task id")
 
     p = sub.add_parser("list", help="list tasks (active by default)")
     p.add_argument("--all", action="store_true", help="show all tasks")
@@ -440,6 +503,8 @@ def main(argv=None) -> None:
         cmd_add(args, data)
     elif args.cmd == "list":
         cmd_list(args, data)
+    elif args.cmd == "update":
+        cmd_update(args, data)
     elif args.cmd == "done":
         cmd_toggle_state(args, data, True)
     elif args.cmd == "open":

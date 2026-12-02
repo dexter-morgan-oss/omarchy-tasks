@@ -4,6 +4,26 @@ All notable changes to Tasks are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The bar panel is now a **compact three-column board** instead of an active-task
+  list: To Do, In Progress and Done, with drag-and-drop between columns and
+  drop-on-card reordering.
+- Add directly to any column, with the same `!` / `.` priority markers and
+  trailing due date as the full board.
+- Edit a task from the panel — title, due date, priority, column — or delete it.
+- Search/filter, clear completed, and keyboard shortcuts (`a`, `/`, `e`, `p`,
+  `n`, `c`, `1`/`2`/`3`, `o`, `Esc`).
+- `tasks update ID` for status, title, priority, due date and ordering; `tasks
+  add --status` for adding straight to a column.
+
+### Changed
+
+- Clicking the bar icon now opens the app-like compact board; the right-click
+  action still opens the full GTK window.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added

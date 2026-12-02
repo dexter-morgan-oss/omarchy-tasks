@@ -67,17 +67,22 @@ fix flaky test 2026-02-01        # explicit date
 ## Bar panel
 
 `tasks-setup-user` puts a Tasks icon in the Omarchy bar, next to the tray and
-Bluetooth. It opens a compact panel — the same feel as the Wi-Fi and Bluetooth
-popups — instead of launching the full board.
+Bluetooth. It opens a compact version of the board — the same feel as the
+Wi-Fi and Bluetooth popups — instead of launching the full window.
 
-- click the icon to toggle the panel
-- type a title and press **Enter** to add it
-- **↑ / ↓** selects a task, **Enter** marks it done
-- **a** jumps to the add field, **o** opens the full board, **Esc** closes
-- right-click the icon (or a task row) opens the full board
+- **To Do · In Progress · Done** columns, with the same cards and priority colours
+- **drag a card between columns**, or drop it on another card to reorder
+- **add to any column** with the `+` in its header; the add box accepts
+  `!` (high), `.` (low) and a trailing date, just like the app
+- click a card's **priority dot** to cycle it
+- **double-click** or **right-click** a card to edit its title, due date,
+  priority or column, or to delete it
+- **a** add · **/** search · **e** edit · **p** priority · **n** due · **c** clear done
+- **1 / 2 / 3** move the selected card, **o** opens the full board, **Esc** closes
 
 The panel reads and writes the same `tasks.json` as the GUI and CLI, so all
-three stay in sync.
+three stay in sync. Changes made while the panel or board is open are picked up
+live.
 
 ## CLI
 
@@ -86,7 +91,8 @@ The CLI and GUI read and write the same file, so you can mix them freely:
 ```bash
 tasks list                       # what's on the board
 tasks add "buy milk"
-tasks add "ship v1" !high tomorrow
+tasks add "ship v1" -p high --due tomorrow
+tasks update 3 --status progress # move id 3 between columns
 tasks done 3                     # complete task id 3
 tasks rm 3                       # delete it
 tasks clear-done                 # empty the Done column
@@ -98,9 +104,10 @@ Run `tasks` with no arguments for an interactive TUI. Full walkthrough:
 ## Features
 
 - **To Do · In Progress · Done**, each column stretching with the window
-- **Compact Omarchy bar panel** — quick-add, mark one done, or open the board
-  without leaving the desktop
-- **Drag-only completion** — no key moves a task between columns
+- **Compact Omarchy bar board** — the three columns, drag-and-drop, editing,
+  search and clear-done without leaving the desktop
+- **Drag-only completion in the full board** — no key moves a task between
+  columns there; the compact panel adds keyboard shortcuts for accessibility
 - **Priority** shown by title colour plus a clickable dot
 - **Follows your Omarchy theme** — reads `colors.toml` and recolours live when
   you switch, falling back to a built-in palette
@@ -172,7 +179,8 @@ make install    # per-user install into ~/.local/bin
 ```
 
 The suite covers storage, the CLI, CLI/GUI interop, the bar-widget manifest and
-the GUI itself, which runs **160 embedded checks** driving its real handlers.
+QML, and the GUI itself, which runs **160 embedded checks** driving its real
+handlers.
 GUI tests skip cleanly on a headless machine.
 
 ## Feedback & contributing

@@ -5,7 +5,7 @@
   "version": "1.3.0",
   "author": "P Ragul",
   "license": "MIT",
-  "description": "A compact Omarchy-style task panel in the bar. Quick-add a task, mark one done, or open the full kanban board.",
+  "description": "A compact three-column task board in the bar. Add, drag, edit, search, and open the full kanban window.",
   "kinds": ["bar-widget"],
   "activation": "on-demand",
   "entryPoints": {
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Tasks",
-    "description": "Click for a compact task panel, right-click for the full board.",
+    "description": "Click for the compact board, right-click for the full window.",
     "category": "Productivity",
     "aliases": ["tasks", "kanban", "todo"],
     "allowMultiple": false

@@ -59,7 +59,15 @@ class TestPanel(unittest.TestCase):
 
     def test_writes_through_the_cli(self):
         self.assertIn("tasks add", self.qml)
+        self.assertIn('tasks update "$@"', self.qml)
+        self.assertIn('tasks rm "$1"', self.qml)
+        self.assertIn("tasks clear-done", self.qml)
         self.assertIn('"done"', self.qml)
+
+    def test_compact_board_supports_drag_and_drop(self):
+        self.assertIn("Drag.active", self.qml)
+        self.assertIn("DropArea {", self.qml)
+        self.assertIn("drop.source.task", self.qml)
 
     def test_uses_omarchy_panel_primitives(self):
         for primitive in ("Panel {", "KeyboardPanel {", "PanelKeyCatcher {",

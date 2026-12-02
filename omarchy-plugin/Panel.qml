@@ -5,10 +5,10 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 
-// Omarchy bar icon for Tasks. Clicking the icon opens a compact panel — the
-// same feel as the Wi-Fi and Bluetooth popups — instead of launching the full
-// GTK board. The panel lists active tasks, lets you add one, mark one done,
-// and open the full board when you need the kanban view.
+// Omarchy bar icon for Tasks. Clicking the icon opens a compact three-column
+// board with the same store and actions as the GTK app: add, drag between
+// columns, reorder, edit title/due/priority, search, clear completed, and open
+// the full board when you need more room.
 Panel {
   id: root
   moduleName: "dexter.tasks"
@@ -38,10 +38,32 @@ Panel {
   property var tasks: []
   property string storeError: ""
   property string addError: ""
-  property int cursor: -1
+  property string editError: ""
+  property string actionError: ""
+  property string filterText: ""
+  property bool searchOpen: false
+  property string addStatus: "todo"
+  property int selectedTaskId: -1
+  property int editingTaskId: -1
+  property string editTitle: ""
+  property string editDue: ""
+  property string editPriority: "med"
+  property string editStatus: "todo"
+  property bool editConfirmDelete: false
+  property bool clearConfirm: false
+  property var draggingTask: null
+  property string dropStatus: ""
+  property var actionCallback: null
 
+  readonly property var columns: [
+    { key: "todo", label: "TO DO" },
+    { key: "progress", label: "IN PROGRESS" },
+    { key: "done", label: "DONE" }
+  ]
   readonly property var counts: countByStatus(tasks)
-  readonly property var rows: activeList(tasks).slice(0, 8)
+  readonly property var selectedTask: taskById(selectedTaskId)
+  readonly property var editingTask: taskById(editingTaskId)
+  readonly property bool editorOpen: editingTaskId >= 0
   readonly property string summary: summaryText()
 
   // ---------------------------------------------------------------- store
@@ -62,25 +84,6 @@ Panel {
     }
   }
 
-  function priorityRank(priority) {
-    return priority === "high" ? 0 : (priority === "low" ? 2 : 1)
-  }
-
-  function sortTasks(list) {
-    var out = list.slice()
-    out.sort(function(x, y) {
-      if (x.done !== y.done) return x.done ? 1 : -1
-      var dx = x.due === "" ? "9999-99-99" : x.due
-      var dy = y.due === "" ? "9999-99-99" : y.due
-      if (dx !== dy) return dx < dy ? -1 : 1
-      var px = priorityRank(x.priority)
-      var py = priorityRank(y.priority)
-      if (px !== py) return px - py
-      return x.id - y.id
-    })
-    return out
-  }
-
   function countByStatus(list) {
     var counts = { todo: 0, progress: 0, done: 0 }
     for (var i = 0; i < list.length; i++) {
@@ -90,18 +93,39 @@ Panel {
     return counts
   }
 
-  function activeList(list) {
+  function taskById(id) {
+    if (id < 0) return null
+    for (var i = 0; i < tasks.length; i++)
+      if (tasks[i].id === id) return tasks[i]
+    return null
+  }
+
+  function columnLabel(status) {
+    for (var i = 0; i < columns.length; i++)
+      if (columns[i].key === status) return columns[i].label
+    return status
+  }
+
+  function matchesFilter(task) {
+    if (filterText === "") return true
+    return task.title.toLowerCase().indexOf(filterText.toLowerCase()) >= 0
+  }
+
+  // Preserve store order: dragging a card above another one is persisted by
+  // the CLI, and the GTK board reads the same order.
+  function tasksFor(status) {
     var out = []
-    for (var i = 0; i < list.length; i++)
-      if (list[i].status !== "done") out.push(list[i])
-    return sortTasks(out)
+    for (var i = 0; i < tasks.length; i++)
+      if (tasks[i].status === status && matchesFilter(tasks[i])) out.push(tasks[i])
+    return out
   }
 
   function applyStore(text) {
     if (!text || String(text).trim() === "") {
       tasks = []
       storeError = ""
-      cursor = -1
+      if (!taskById(selectedTaskId)) selectedTaskId = -1
+      if (!taskById(editingTaskId)) closeEditor()
       return
     }
     try {
@@ -111,7 +135,12 @@ Panel {
       for (var i = 0; i < list.length; i++) normalized.push(normalize(list[i]))
       tasks = normalized
       storeError = ""
-      cursor = activeList(normalized).length > 0 ? 0 : -1
+      if (!taskById(selectedTaskId)) selectedTaskId = -1
+      if (!taskById(editingTaskId)) closeEditor()
+      if (opened && selectedTaskId < 0) {
+        var first = firstVisibleTask()
+        if (first) selectedTaskId = first.id
+      }
     } catch (e) {
       storeError = "Could not read tasks.json"
     }
@@ -164,30 +193,129 @@ Panel {
     onExited: function(exitCode) {
       if (exitCode === 0) {
         root.addError = ""
+        root.editError = ""
+        root.actionError = ""
+        var callback = root.actionCallback
+        root.actionCallback = null
+        if (callback) callback()
         root.reloadStore()
       } else {
-        root.addError = String(actionStderr.text || "").trim() || "Could not update task"
+        root.actionError = String(actionStderr.text || "").trim()
+          || "Could not update task"
       }
     }
   }
 
+  function parseDueToken(token) {
+    var value = String(token || "").trim().toLowerCase()
+    if (value === "" || value === "off" || value === "none" || value === "-")
+      return ""
+    if (value === "today") return todayIso()
+    if (value === "tomorrow") {
+      var tomorrow = new Date()
+      tomorrow.setDate(tomorrow.getDate() + 1)
+      return isoDate(tomorrow)
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      var date = new Date(value + "T00:00:00")
+      if (!isNaN(date.getTime()) && isoDate(date) === value) return value
+    }
+    return null
+  }
+
+  // Same quick syntax as the GTK board: "!high", ".low", and a trailing date.
+  function parseQuick(raw) {
+    var value = String(raw || "").trim()
+    var priority = "med"
+    if (value.charAt(0) === "!") {
+      priority = "high"
+      value = value.slice(1).trim()
+    } else if (value.charAt(0) === ".") {
+      priority = "low"
+      value = value.slice(1).trim()
+    }
+    var due = ""
+    var split = value.lastIndexOf(" ")
+    if (split >= 0) {
+      var token = value.slice(split + 1)
+      var parsed = parseDueToken(token)
+      if (parsed !== null) {
+        due = parsed
+        value = value.slice(0, split).trim()
+      }
+    }
+    return { title: value, priority: priority, due: due }
+  }
+
   function addTask(text) {
-    var value = String(text || "").trim()
-    if (value === "" || addProcess.running) return
+    if (addProcess.running) return
+    var parsed = parseQuick(text)
+    if (parsed.title === "") return
     root.addError = ""
-    // `bash -lc` picks up the login PATH, and `--` protects titles that
-    // begin with a dash.
-    addProcess.command = ["bash", "-lc", 'tasks add -- "$1"', "tasks-add", value]
+    // `bash -lc` picks up the login PATH. Positional arguments keep titles
+    // with quotes or leading dashes intact.
+    addProcess.command = ["bash", "-lc",
+      'tasks add -p "$1" --due "$2" --status "$3" -- "$4"',
+      "tasks-add", parsed.priority, parsed.due, root.addStatus, parsed.title]
     addProcess.running = true
   }
 
-  function toggleDone(task) {
-    if (!task || actionProcess.running) return
-    root.addError = ""
-    actionProcess.command = ["bash", "-lc", 'tasks "$1" "$2"',
-                             "tasks-action", "done", String(task.id)]
+  function runAction(command, callback) {
+    if (actionProcess.running) return false
+    root.actionError = ""
+    root.editError = ""
+    root.actionCallback = callback || null
+    actionProcess.command = command
     actionProcess.running = true
-    keyCatcher.forceActiveFocus()
+    return true
+  }
+
+  function updateTask(task, flags, callback) {
+    if (!task) return false
+    var command = ["bash", "-lc", 'tasks update "$@"', "tasks-update",
+                   String(task.id)]
+    for (var i = 0; i < flags.length; i++) command.push(flags[i])
+    return runAction(command, callback)
+  }
+
+  function setStatus(task, status, beforeId) {
+    if (!task) return
+    if (task.status === status && (!beforeId || beforeId === task.id)) {
+      keyCatcher.forceActiveFocus()
+      return
+    }
+    var flags = ["--status=" + status]
+    if (beforeId && beforeId !== task.id) flags.push("--before=" + beforeId)
+    if (!updateTask(task, flags, function() {
+      root.selectedTaskId = task.id
+      keyCatcher.forceActiveFocus()
+    })) root.actionError = "Another change is still saving"
+  }
+
+  function cyclePriority(task) {
+    if (!task) return
+    var order = ["high", "med", "low"]
+    var index = order.indexOf(task.priority)
+    if (!updateTask(task, ["--priority=" + order[(index + 1) % order.length]]))
+      root.actionError = "Another change is still saving"
+  }
+
+  function deleteTask(task, callback) {
+    if (!task) return
+    runAction(["bash", "-lc", 'tasks rm "$1"', "tasks-rm", String(task.id)],
+      function() {
+        if (root.selectedTaskId === task.id) root.selectedTaskId = -1
+        if (root.editingTaskId === task.id) root.closeEditor()
+        if (callback) callback()
+      })
+  }
+
+  function clearDone() {
+    if (root.counts.done === 0) return
+    runAction(["bash", "-lc", 'tasks clear-done', "tasks-clear"], function() {
+      root.selectedTaskId = -1
+      root.closeEditor()
+    })
   }
 
   function openBoard() {
@@ -226,22 +354,28 @@ Panel {
   }
 
   function isOverdue(task) {
-    return task.due !== "" && task.due < todayIso()
+    return task.status !== "done" && task.due !== "" && task.due < todayIso()
   }
 
   function metaText(task) {
     var due = dueLabel(task.due)
-    if (due === "") return task.status === "progress" ? "In progress" : "To do"
+    if (due === "") {
+      if (task.status === "done") return "Done"
+      return task.status === "progress" ? "In progress" : "To do"
+    }
+    if (task.status === "done") return "Done · " + due
     return (task.status === "progress" ? "In progress · " : "") + due
   }
 
   function metaColor(task) {
     if (isOverdue(task)) return root.urgent
+    if (task.status === "done") return root.dim
     if (task.status === "progress") return root.foreground
     return root.dim
   }
 
   function titleColor(task) {
+    if (task.status === "done") return root.dim
     if (task.priority === "high") return root.urgent
     if (task.priority === "low") return root.lowColor
     return root.foreground
@@ -256,14 +390,114 @@ Panel {
     return parts.join(" · ")
   }
 
-  function moveCursor(delta) {
-    var n = rows.length
-    if (n === 0) return
-    cursor = ((cursor < 0 ? 0 : cursor) + delta + n) % n
+  function firstVisibleTask() {
+    for (var i = 0; i < columns.length; i++) {
+      var list = tasksFor(columns[i].key)
+      if (list.length > 0) return list[0]
+    }
+    return null
   }
 
-  function activateCursor() {
-    if (cursor >= 0 && cursor < rows.length) toggleDone(rows[cursor])
+  function selectTask(task) {
+    if (task) root.selectedTaskId = task.id
+  }
+
+  function startEdit(task, field) {
+    if (!task) return
+    root.selectedTaskId = task.id
+    root.editingTaskId = task.id
+    root.editTitle = task.title
+    root.editDue = task.due
+    root.editPriority = task.priority
+    root.editStatus = task.status
+    root.editConfirmDelete = false
+    root.editError = ""
+    if (editTitleField) editTitleField.text = task.title
+    if (editDueField) editDueField.text = task.due
+    Qt.callLater(function() {
+      if (field === "due" && editDueField) {
+        editDueField.forceActiveFocus()
+        editDueField.selectAll()
+      } else if (editTitleField) {
+        editTitleField.forceActiveFocus()
+        editTitleField.selectAll()
+      }
+    })
+  }
+
+  function closeEditor() {
+    root.editingTaskId = -1
+    root.editConfirmDelete = false
+    root.editError = ""
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+
+  function saveEditor() {
+    var task = root.editingTask
+    if (!task) return
+    var title = String(root.editTitle || "").trim()
+    if (title === "") {
+      root.editError = "A title is required"
+      return
+    }
+    var due = parseDueToken(root.editDue)
+    if (due === null) {
+      root.editError = "Use YYYY-MM-DD, today, tomorrow, or off"
+      return
+    }
+    var ok = updateTask(task, [
+      "--title=" + title,
+      "--due=" + (due === "" ? "off" : due),
+      "--priority=" + root.editPriority,
+      "--status=" + root.editStatus
+    ], function() { root.closeEditor() })
+    if (!ok) root.editError = "Another change is still saving"
+  }
+
+  function moveSelection(dx, dy) {
+    var current = root.selectedTask
+    if (!current) {
+      selectTask(firstVisibleTask())
+      return
+    }
+    var order = ["todo", "progress", "done"]
+    var column = order.indexOf(current.status)
+    if (column < 0) column = 0
+    if (dx !== 0) {
+      var step = dx > 0 ? 1 : -1
+      column += step
+      while (column >= 0 && column < order.length) {
+        var target = tasksFor(order[column])
+        if (target.length > 0) {
+          selectTask(target[0])
+          return
+        }
+        column += step
+      }
+      return
+    }
+    var list = tasksFor(current.status)
+    if (list.length === 0) return
+    var index = 0
+    for (var i = 0; i < list.length; i++)
+      if (list[i].id === current.id) index = i
+    index = Math.max(0, Math.min(list.length - 1, index + dy))
+    selectTask(list[index])
+  }
+
+  function moveSelected(status) {
+    if (root.selectedTask) setStatus(root.selectedTask, status)
+  }
+
+  function cycleSelectedPriority() {
+    if (root.selectedTask) cyclePriority(root.selectedTask)
+  }
+
+  function clearSelectedSearch() {
+    root.filterText = ""
+    if (searchField) searchField.text = ""
+    root.searchOpen = false
+    keyCatcher.forceActiveFocus()
   }
 
   // ---------------------------------------------------------------- panel
@@ -272,9 +506,19 @@ Panel {
     if (opened) {
       root.reloadStore()
       root.addError = ""
-      if (root.rows.length > 0 && root.cursor < 0) root.cursor = 0
+      root.actionError = ""
+      root.clearConfirm = false
+      if (!root.selectedTask) selectTask(firstVisibleTask())
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
       focusTimer.restart()
+    } else {
+      root.closeEditor()
+      root.draggingTask = null
+      root.dropStatus = ""
+      root.searchOpen = false
+      root.filterText = ""
+      if (searchField) searchField.text = ""
+      root.clearConfirm = false
     }
   }
 
@@ -323,36 +567,67 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(360))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(520))
+    contentWidth: panel.fittedContentWidth(Style.space(560))
+    contentHeight: panel.fittedContentHeight(contentColumn.implicitHeight, Style.space(560))
 
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      blocked: addField.activeFocus
-      onMoveRequested: function(dx, dy) { if (dy !== 0) root.moveCursor(dy) }
-      onActivateRequested: root.activateCursor()
-      onCloseRequested: root.close()
+      blocked: addField.activeFocus || searchField.activeFocus
+               || editTitleField.activeFocus || editDueField.activeFocus
+
+      onCloseRequested: {
+        if (root.editorOpen) root.closeEditor()
+        else if (root.searchOpen) root.clearSelectedSearch()
+        else root.close()
+      }
+      onActivateRequested: if (!root.editorOpen) root.startEdit(root.selectedTask)
+      onDeleteRequested: {
+        if (!root.editorOpen && root.selectedTask) root.deleteTask(root.selectedTask)
+      }
+      onMoveRequested: function(dx, dy) { root.moveSelection(dx, dy) }
       onTextKey: function(text) {
-        if (text === "a" || text === "A") addField.forceActiveFocus()
-        else if (text === "o" || text === "O") root.openBoard()
+        if (root.editorOpen) return
+        var key = text.toLowerCase()
+        if (key === "a") {
+          addField.forceActiveFocus()
+        } else if (key === "/") {
+          root.searchOpen = true
+          Qt.callLater(function() { searchField.forceActiveFocus() })
+        } else if (key === "o") {
+          root.openBoard()
+        } else if (key === "c") {
+          if (root.counts.done > 0) root.clearDone()
+        } else if (key === "e") {
+          root.startEdit(root.selectedTask)
+        } else if (key === "n") {
+          root.startEdit(root.selectedTask, "due")
+        } else if (key === "p") {
+          root.cycleSelectedPriority()
+        } else if (key === "1") {
+          root.moveSelected("todo")
+        } else if (key === "2") {
+          root.moveSelected("progress")
+        } else if (key === "3") {
+          root.moveSelected("done")
+        }
       }
 
       Flickable {
         id: flick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: column.implicitHeight
+        contentHeight: contentColumn.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
-        interactive: contentHeight > height
+        interactive: root.draggingTask === null
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         Column {
-          id: column
+          id: contentColumn
           width: flick.width
-          spacing: Style.space(12)
+          spacing: Style.space(10)
 
           PanelHero {
             width: parent.width
@@ -372,38 +647,40 @@ Panel {
           }
 
           Row {
-            id: stats
+            id: addRow
             width: parent.width
-            spacing: Style.space(8)
+            spacing: Style.space(6)
 
-            Stat {
-              width: (stats.width - stats.spacing * 2) / 3
-              label: "TO DO"
-              value: root.counts.todo
+            TextField {
+              id: addField
+              width: addRow.width - addStatusButton.width - addRow.spacing
+              placeholderText: "Add a task to " + root.columnLabel(root.addStatus)
+                + " — ! high · . low · date"
+              foreground: root.foreground
+              accent: Color.accent
+              font.family: root.fontFamily
+              verticalPadding: Style.space(5)
+              onAccepted: root.addTask(text)
+              Keys.onEscapePressed: {
+                text = ""
+                keyCatcher.forceActiveFocus()
+              }
             }
-            Stat {
-              width: (stats.width - stats.spacing * 2) / 3
-              label: "DOING"
-              value: root.counts.progress
-            }
-            Stat {
-              width: (stats.width - stats.spacing * 2) / 3
-              label: "DONE"
-              value: root.counts.done
-            }
-          }
 
-          TextField {
-            id: addField
-            width: parent.width
-            placeholderText: "Add a task and press Enter"
-            foreground: root.foreground
-            accent: Color.accent
-            font.family: root.fontFamily
-            onAccepted: root.addTask(text)
-            Keys.onEscapePressed: {
-              text = ""
-              keyCatcher.forceActiveFocus()
+            Button {
+              id: addStatusButton
+              width: Math.max(Style.space(66), implicitWidth)
+              height: addField.height
+              text: root.columnLabel(root.addStatus)
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: {
+                var order = ["todo", "progress", "done"]
+                var index = order.indexOf(root.addStatus)
+                root.addStatus = order[(index + 1) % order.length]
+                addField.forceActiveFocus()
+              }
             }
           }
 
@@ -417,147 +694,478 @@ Panel {
             elide: Text.ElideRight
           }
 
-          PanelSeparator { foreground: root.foreground }
-
-          PanelSectionHeader {
+          TextField {
+            id: searchField
+            visible: root.searchOpen
             width: parent.width
-            text: "UP NEXT"
+            placeholderText: "Filter tasks — Enter to keep, Esc to clear"
             foreground: root.foreground
-            fontFamily: root.fontFamily
+            accent: Color.accent
+            font.family: root.fontFamily
+            verticalPadding: Style.space(5)
+            onTextChanged: root.filterText = text
+            onAccepted: keyCatcher.forceActiveFocus()
+            Keys.onEscapePressed: root.clearSelectedSearch()
           }
 
-          Column {
-            id: taskList
+          BorderSurface {
+            id: editor
+            visible: root.editorOpen
             width: parent.width
-            spacing: Style.space(2)
+            implicitHeight: editorColumn.implicitHeight + Style.space(20)
+            color: Style.normalFillFor(root.foreground, Color.accent)
+            borderSpec: Border.flat(Qt.rgba(root.foreground.r, root.foreground.g,
+                                            root.foreground.b, 0.18), 1)
+            radius: Style.cornerRadius
 
-            Repeater {
-              model: root.rows
+            Column {
+              id: editorColumn
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(10)
+              anchors.rightMargin: Style.space(10)
+              spacing: Style.space(6)
 
-              delegate: CursorSurface {
-                id: row
-                required property var modelData
-                required property int index
-
-                readonly property var task: modelData
-                readonly property bool rowSelected: root.cursor === index
-
-                width: taskList.width
-                implicitHeight: rowContent.implicitHeight + Style.space(10)
-                hasCursor: rowSelected
-                current: row.task.status === "progress"
-                foreground: root.foreground
-
-                MouseArea {
-                  id: rowMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  acceptedButtons: Qt.LeftButton | Qt.RightButton
-                  cursorShape: Qt.PointingHandCursor
-                  onContainsMouseChanged: if (containsMouse) root.cursor = row.index
-                  onClicked: function(mouse) {
-                    if (mouse.button === Qt.RightButton) root.openBoard()
-                    else root.toggleDone(row.task)
-                  }
-                }
-
-                PanelToolTip {
-                  visible: rowMouse.containsMouse
-                  text: "Mark done · right-click opens the board"
+              Row {
+                width: parent.width
+                spacing: Style.space(8)
+                PanelSectionHeader {
+                  width: parent.width - editClose.width - parent.spacing
+                  text: "EDIT TASK"
+                  foreground: root.foreground
                   fontFamily: root.fontFamily
                 }
+                PanelActionButton {
+                  id: editClose
+                  iconText: "×"
+                  size: Style.space(20)
+                  foreground: root.foreground
+                  onClicked: root.closeEditor()
+                }
+              }
 
-                Item {
-                  id: rowContent
-                  anchors.left: parent.left
-                  anchors.right: parent.right
+              TextField {
+                id: editTitleField
+                width: parent.width
+                placeholderText: "Task title"
+                foreground: root.foreground
+                accent: Color.accent
+                font.family: root.fontFamily
+                verticalPadding: Style.space(5)
+                onTextChanged: root.editTitle = text
+                onAccepted: root.saveEditor()
+                Keys.onEscapePressed: root.closeEditor()
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(8)
+
+                TextField {
+                  id: editDueField
+                  width: (parent.width - parent.spacing) * 0.55
+                  placeholderText: "due — today, tomorrow, off"
+                  foreground: root.foreground
+                  accent: Color.accent
+                  font.family: root.fontFamily
+                  verticalPadding: Style.space(5)
+                  onTextChanged: root.editDue = text
+                  onAccepted: root.saveEditor()
+                  Keys.onEscapePressed: root.closeEditor()
+                }
+
+                Text {
+                  width: parent.width - editDueField.width - parent.spacing
                   anchors.verticalCenter: parent.verticalCenter
-                  anchors.leftMargin: Style.space(10)
-                  anchors.rightMargin: Style.space(10)
-                  implicitHeight: Math.max(dot.height, labels.implicitHeight, check.implicitHeight)
+                  text: "Priority"
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
 
-                  Rectangle {
-                    id: dot
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Style.space(7)
-                    height: width
-                    radius: width / 2
-                    color: root.titleColor(row.task)
+              Row {
+                width: parent.width
+                spacing: Style.space(4)
+
+                Repeater {
+                  model: ["high", "med", "low"]
+                  delegate: Button {
+                    required property string modelData
+                    width: (parent.width - parent.spacing * 2) / 3
+                    height: Style.space(26)
+                    text: modelData === "med" ? "Medium"
+                      : modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                    selected: root.editPriority === modelData
+                    bordered: true
+                    foreground: modelData === "high" ? root.urgent
+                      : (modelData === "low" ? root.lowColor : root.foreground)
+                    fontFamily: root.fontFamily
+                    onClicked: root.editPriority = modelData
                   }
+                }
+              }
 
-                  Column {
-                    id: labels
-                    anchors.left: dot.right
-                    anchors.leftMargin: Style.space(10)
-                    anchors.right: check.left
-                    anchors.rightMargin: Style.space(8)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Style.space(1)
+              Row {
+                width: parent.width
+                spacing: Style.space(4)
 
-                    Text {
-                      width: parent.width
-                      text: row.task.title
-                      color: root.titleColor(row.task)
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
-                      elide: Text.ElideRight
-                    }
-
-                    Text {
-                      width: parent.width
-                      text: root.metaText(row.task)
-                      color: root.metaColor(row.task)
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideRight
-                    }
+                Repeater {
+                  model: root.columns
+                  delegate: Button {
+                    required property var modelData
+                    width: (parent.width - parent.spacing * 2) / 3
+                    height: Style.space(26)
+                    text: modelData.label
+                    selected: root.editStatus === modelData.key
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    onClicked: root.editStatus = modelData.key
                   }
+                }
+              }
 
-                  Text {
-                    id: check
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: row.task.status === "progress" ? "󰄬" : "󰄱"
-                    color: row.rowSelected ? root.foreground : root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.icon
+              Text {
+                visible: root.editError !== ""
+                width: parent.width
+                text: root.editError
+                color: root.urgent
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideRight
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                  width: (parent.width - parent.spacing * 3) / 4
+                  height: Style.space(28)
+                  text: "Save"
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  onClicked: root.saveEditor()
+                }
+                Button {
+                  width: (parent.width - parent.spacing * 3) / 4
+                  height: Style.space(28)
+                  text: "Cancel"
+                  bordered: true
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                  onClicked: root.closeEditor()
+                }
+                Button {
+                  width: (parent.width - parent.spacing * 3) / 2
+                  height: Style.space(28)
+                  text: root.editConfirmDelete ? "Confirm delete" : "Delete"
+                  bordered: true
+                  foreground: root.urgent
+                  fontFamily: root.fontFamily
+                  onClicked: {
+                    if (!root.editConfirmDelete) root.editConfirmDelete = true
+                    else root.deleteTask(root.editingTask)
                   }
                 }
               }
             }
           }
 
-          Text {
-            visible: root.rows.length === 0
+          PanelSeparator { foreground: root.foreground }
+
+          Row {
+            id: board
             width: parent.width
-            topPadding: Style.space(8)
-            bottomPadding: Style.space(8)
-            text: root.counts.done > 0
-              ? "Nothing on your plate. " + root.counts.done + " completed."
-              : "Nothing on your plate."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.body
-            horizontalAlignment: Text.AlignHCenter
+            spacing: Style.space(8)
+            readonly property real colWidth: (width - spacing * 2) / 3
+
+            Repeater {
+              model: root.columns
+
+              delegate: Item {
+                id: columnItem
+                required property var modelData
+                required property int index
+
+                readonly property string status: modelData.key
+                readonly property var list: root.tasksFor(status)
+
+                width: board.colWidth
+                height: Math.max(columnContent.implicitHeight, Style.space(92))
+                z: root.draggingTask && root.draggingTask.status === status ? 5 : 0
+
+                Rectangle {
+                  anchors.fill: parent
+                  color: root.dropStatus === columnItem.status
+                    ? Style.hoverFillFor(root.foreground, Color.accent) : "transparent"
+                  radius: Style.cornerRadius
+                  border.width: 1
+                  border.color: root.dropStatus === columnItem.status
+                    ? Color.accent : Qt.rgba(root.foreground.r, root.foreground.g,
+                                             root.foreground.b, 0.10)
+                }
+
+                DropArea {
+                  anchors.fill: parent
+                  keys: ["task"]
+                  onEntered: root.dropStatus = columnItem.status
+                  onExited: if (root.dropStatus === columnItem.status) root.dropStatus = ""
+                  onDropped: function(drop) {
+                    if (!drop.source || !drop.source.task) return
+                    root.dropStatus = ""
+                    root.setStatus(drop.source.task, columnItem.status)
+                    drop.acceptProposedAction()
+                  }
+                }
+
+                Column {
+                  id: columnContent
+                  width: parent.width
+                  spacing: Style.space(4)
+
+                  Row {
+                    width: parent.width
+                    height: Style.space(26)
+                    spacing: Style.space(4)
+
+                    Text {
+                      width: parent.width - countText.width - addButton.width
+                        - parent.spacing * 2
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: columnItem.modelData.label
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                      elide: Text.ElideRight
+                    }
+                    Text {
+                      id: countText
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: columnItem.list.length
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+                    PanelActionButton {
+                      id: addButton
+                      iconText: "+"
+                      size: Style.space(20)
+                      foreground: root.foreground
+                      tooltipText: "Add to " + columnItem.modelData.label
+                      onClicked: {
+                        root.addStatus = columnItem.status
+                        addField.forceActiveFocus()
+                      }
+                    }
+                  }
+
+                  Repeater {
+                    model: columnItem.list
+
+                    delegate: Item {
+                      id: card
+                      required property var modelData
+                      required property int index
+
+                      readonly property var task: modelData
+                      readonly property bool selected: root.selectedTaskId === task.id
+
+                      width: columnContent.width
+                      height: Math.max(Style.space(38), cardRow.implicitHeight + Style.space(12))
+                      z: Drag.active ? 30 : 0
+
+                      Drag.active: cardMouse.drag.active
+                      Drag.source: card
+                      Drag.hotSpot.x: cardMouse.mouseX
+                      Drag.hotSpot.y: cardMouse.mouseY
+                      Drag.keys: ["task"]
+                      Drag.supportedActions: Qt.MoveAction
+                      Drag.proposedAction: Qt.MoveAction
+
+                      Drag.onActiveChanged: {
+                        if (Drag.active) {
+                          root.draggingTask = task
+                          root.selectedTaskId = task.id
+                        } else {
+                          root.draggingTask = null
+                          root.dropStatus = ""
+                        }
+                      }
+
+                      CursorSurface {
+                        id: cardSurface
+                        anchors.fill: parent
+                        hasCursor: card.selected
+                        foreground: root.foreground
+                        bordered: true
+                        radius: Style.cornerRadius
+                      }
+
+                      Row {
+                        id: cardRow
+                        z: 1
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Style.space(8)
+                        anchors.rightMargin: Style.space(8)
+                        spacing: Style.space(7)
+
+                        Rectangle {
+                          id: priorityDot
+                          anchors.verticalCenter: parent.verticalCenter
+                          width: Style.space(8)
+                          height: width
+                          radius: width / 2
+                          color: root.titleColor(card.task)
+
+                          MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -Style.space(4)
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.cyclePriority(card.task)
+                          }
+                        }
+
+                        Column {
+                          width: parent.width - priorityDot.width - parent.spacing
+                          anchors.verticalCenter: parent.verticalCenter
+                          spacing: Style.space(1)
+
+                          Text {
+                            width: parent.width
+                            text: card.task.title
+                            color: root.titleColor(card.task)
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.body
+                            font.strikeout: card.task.status === "done"
+                            elide: Text.ElideRight
+                          }
+
+                          Text {
+                            width: parent.width
+                            text: root.metaText(card.task)
+                            color: root.metaColor(card.task)
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                            elide: Text.ElideRight
+                          }
+                        }
+                      }
+
+                      MouseArea {
+                        id: cardMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: Qt.PointingHandCursor
+                        preventStealing: true
+                        drag.target: card
+                        drag.axis: Drag.XAndYAxis
+                        drag.threshold: 8
+
+                        onClicked: function(mouse) {
+                          root.selectedTaskId = card.task.id
+                          if (mouse.button === Qt.RightButton) root.startEdit(card.task)
+                        }
+                        onDoubleClicked: root.startEdit(card.task)
+                      }
+
+                      DropArea {
+                        anchors.fill: parent
+                        keys: ["task"]
+                        enabled: !card.Drag.active
+                        onDropped: function(drop) {
+                          if (!drop.source || !drop.source.task) return
+                          root.dropStatus = ""
+                          root.setStatus(drop.source.task, columnItem.status, card.task.id)
+                          drop.acceptProposedAction()
+                        }
+                      }
+
+                      PanelToolTip {
+                        visible: cardMouse.containsMouse && !card.Drag.active
+                        text: "Drag to move · double-click to edit · click dot for priority"
+                        fontFamily: root.fontFamily
+                      }
+                    }
+                  }
+
+                  Text {
+                    visible: columnItem.list.length === 0
+                    width: parent.width
+                    height: Style.space(52)
+                    text: root.filterText !== "" ? "No matches" : "Drop a task here"
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                  }
+                }
+              }
+            }
           }
 
-          Button {
+          Row {
             width: parent.width
-            text: "Open board"
-            bordered: true
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-            onClicked: root.openBoard()
+            spacing: Style.space(8)
+
+            Button {
+              width: (parent.width - parent.spacing * 2) / 3
+              height: Style.space(30)
+              text: "Open board"
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.openBoard()
+            }
+            Button {
+              width: (parent.width - parent.spacing * 2) / 3
+              height: Style.space(30)
+              text: root.clearConfirm ? "Confirm clear" : "Clear done"
+              bordered: true
+              enabled: root.counts.done > 0
+              foreground: root.counts.done > 0 ? root.urgent : root.dim
+              fontFamily: root.fontFamily
+              onClicked: {
+                if (!root.clearConfirm) root.clearConfirm = true
+                else {
+                  root.clearConfirm = false
+                  root.clearDone()
+                }
+              }
+            }
+            Button {
+              width: (parent.width - parent.spacing * 2) / 3
+              height: Style.space(30)
+              text: "Search"
+              bordered: true
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: {
+                root.searchOpen = true
+                Qt.callLater(function() { searchField.forceActiveFocus() })
+              }
+            }
           }
 
           Text {
             width: parent.width
-            text: root.storeError !== "" ? root.storeError : "a add · o open · esc close"
-            color: root.storeError !== "" ? root.urgent : root.dim
+            text: root.actionError !== ""
+              ? root.actionError
+              : (root.storeError !== "" ? root.storeError
+              : "drag to move · double-click edit · 1/2/3 column · c clear · o board · esc close")
+            color: root.actionError !== "" || root.storeError !== "" ? root.urgent : root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
           }
         }
       }
@@ -585,37 +1193,4 @@ Panel {
     }
   }
 
-  component Stat: BorderSurface {
-    id: stat
-    property string label: ""
-    property int value: 0
-    implicitHeight: statColumn.implicitHeight + Style.space(14)
-    color: Style.normalFillFor(root.foreground, Color.accent)
-    borderSpec: Border.flat(Qt.rgba(root.foreground.r, root.foreground.g,
-                                    root.foreground.b, 0.12), 1)
-    radius: Style.cornerRadius
-
-    Column {
-      id: statColumn
-      anchors.centerIn: parent
-      spacing: Style.space(1)
-
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: stat.value
-        color: stat.value > 0 ? root.foreground : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.heading
-        font.bold: true
-      }
-      Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: stat.label
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        font.bold: true
-      }
-    }
-  }
 }
