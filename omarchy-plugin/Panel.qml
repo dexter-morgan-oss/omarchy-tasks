@@ -309,7 +309,7 @@ Panel {
     iconComponent: Component {
       TaskMark {
         anchors.centerIn: parent
-        glyphSize: 9
+        glyphSize: Style.bar.iconFont
         markColor: button.active && button.useActiveColor
           ? button.activeColor : button.foreground
       }
