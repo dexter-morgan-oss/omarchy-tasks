@@ -303,12 +303,13 @@ Panel {
       else if (code === Qt.RightButton) root.openBoard()
     }
 
-    // Kanban mark: three columns of decreasing fill, like the app's logo.
+    // A single Nerd Font mark, like the Wi-Fi, Bluetooth and audio icons
+    // around it. The outlined check reads as "task" and stays crisp at this
+    // small bar size.
     iconComponent: Component {
-      KanbanMark {
+      TaskMark {
         anchors.centerIn: parent
-        width: Math.max(6, Math.min(parent.width, parent.height) - 14)
-        height: width
+        glyphSize: 9
         markColor: button.active && button.useActiveColor
           ? button.activeColor : button.foreground
       }
@@ -361,9 +362,10 @@ Panel {
             fontFamily: root.fontFamily
 
             iconComponent: Component {
-              KanbanMark {
+              TaskMark {
                 width: Style.font.display
                 height: Style.font.display
+                glyphSize: Style.font.display
                 markColor: root.foreground
               }
             }
@@ -562,38 +564,24 @@ Panel {
     }
   }
 
-  // Three equal bars, decreasing in height. Kept as a nested component so the
-  // bar icon and the panel hero use exactly the same mark.
-  component KanbanMark: Item {
+  // Shared logo: an outlined check mark from the Nerd Font set Omarchy uses
+  // for its own bar icons. The bar renders it small; the panel hero renders
+  // the same glyph at display size.
+  component TaskMark: Item {
     id: mark
     property color markColor: root.foreground
-    implicitWidth: Style.font.display
-    implicitHeight: Style.font.display
-    readonly property real columnWidth: Math.max(2, width * 0.22)
-    readonly property real gap: Math.max(1, width * 0.08)
+    // The bar's Loader stretches its item to the 16 px optical canvas, so the
+    // glyph size must be independent of the item's width and height.
+    property int glyphSize: Style.font.display
+    implicitWidth: glyphSize
+    implicitHeight: glyphSize
 
-    Rectangle {
-      x: 0
-      y: 0
-      width: mark.columnWidth
-      height: mark.height
+    Text {
+      anchors.centerIn: parent
+      text: "󰄴"
       color: mark.markColor
-    }
-    Rectangle {
-      x: mark.columnWidth + mark.gap
-      y: 0
-      width: mark.columnWidth
-      height: Math.round(mark.height * 0.72)
-      color: mark.markColor
-      opacity: 0.72
-    }
-    Rectangle {
-      x: (mark.columnWidth + mark.gap) * 2
-      y: 0
-      width: mark.columnWidth
-      height: Math.round(mark.height * 0.44)
-      color: mark.markColor
-      opacity: 0.46
+      font.family: root.fontFamily
+      font.pixelSize: mark.glyphSize
     }
   }
 
