@@ -307,7 +307,7 @@ Panel {
     iconComponent: Component {
       KanbanMark {
         anchors.centerIn: parent
-        width: Math.max(10, Math.min(parent.width, parent.height) - 6)
+        width: Math.max(8, Math.min(parent.width, parent.height) - 10)
         height: width
         markColor: button.active && button.useActiveColor
           ? button.activeColor : button.foreground
