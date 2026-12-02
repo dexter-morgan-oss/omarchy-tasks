@@ -16,7 +16,7 @@ depends=('gtk4' 'jansson' 'python')
 makedepends=('gcc' 'pkgconf')
 install="$pkgname.install"
 source=("omarchy-tasks-$pkgver.tar.gz::https://github.com/dexter-morgan-oss/omarchy-tasks/archive/v$pkgver.tar.gz")
-sha256sums=('b732fa038e986cc985d621c33115f85a52e4135ab5a621af0be01672329dce95')
+sha256sums=('ea1a3852a1aa59b70acf76b7a7196a776fb26f5e3abc6e66199a95ca2a1aa095')
 
 build() {
   cd "omarchy-tasks-$pkgver"
