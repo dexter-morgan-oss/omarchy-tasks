@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "dexter.tasks",
+  "name": "Tasks",
+  "version": "1.3.0",
+  "author": "P Ragul",
+  "license": "MIT",
+  "description": "A compact Omarchy-style task panel in the bar. Quick-add a task, mark one done, or open the full kanban board.",
+  "kinds": ["bar-widget"],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Tasks",
+    "description": "Click for a compact task panel, right-click for the full board.",
+    "category": "Productivity",
+    "aliases": ["tasks", "kanban", "todo"],
+    "allowMultiple": false
+  }
+}

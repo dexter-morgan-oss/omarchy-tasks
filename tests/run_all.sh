@@ -21,10 +21,11 @@ run() {
     fi
 }
 
-run "taskstore unit tests" python3 tests/test_taskstore.py
-run "CLI end-to-end tests"  python3 tests/test_cli.py
-run "CLI/GUI interop tests" python3 tests/test_interop.py
-run "GUI selftests"         bash tests/gui_selftest.sh
+run "taskstore unit tests"  python3 tests/test_taskstore.py
+run "CLI end-to-end tests"   python3 tests/test_cli.py
+run "CLI/GUI interop tests"  python3 tests/test_interop.py
+run "bar widget checks"      python3 tests/test_plugin.py
+run "GUI selftests"          bash tests/gui_selftest.sh
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then

@@ -16,12 +16,13 @@ zero-dependency **CLI/TUI** shares the very same JSON store.
 git clone https://github.com/dexter-morgan-oss/omarchy-tasks
 cd omarchy-tasks
 makepkg -si            # builds from the released tarball and installs it
-tasks-setup-user       # launcher entry, Omarchy menu row, Super+Shift+T
+tasks-setup-user       # launcher, menu row, keybinding and bar widget
 ```
 
-Launch with **Super + Shift + T** (press it again to focus the window), or run
-`tasks-gui`. `tasks-setup-user` is **idempotent** — re-run it any time to repair
-the launcher entry, menu row and keybinding.
+Launch with **Super + Shift + T** (press it again to focus the window), run
+`tasks-gui`, or click the **Tasks** icon in the bar. `tasks-setup-user` is
+**idempotent** — re-run it any time to repair the launcher entry, menu row,
+keybinding and bar widget.
 
 <details>
 <summary>Install for just your user (no root)</summary>
@@ -63,6 +64,21 @@ The add box understands priority markers and a trailing date:
 fix flaky test 2026-02-01        # explicit date
 ```
 
+## Bar panel
+
+`tasks-setup-user` puts a Tasks icon in the Omarchy bar, next to the tray and
+Bluetooth. It opens a compact panel — the same feel as the Wi-Fi and Bluetooth
+popups — instead of launching the full board.
+
+- click the icon to toggle the panel
+- type a title and press **Enter** to add it
+- **↑ / ↓** selects a task, **Enter** marks it done
+- **a** jumps to the add field, **o** opens the full board, **Esc** closes
+- right-click the icon (or a task row) opens the full board
+
+The panel reads and writes the same `tasks.json` as the GUI and CLI, so all
+three stay in sync.
+
 ## CLI
 
 The CLI and GUI read and write the same file, so you can mix them freely:
@@ -82,6 +98,8 @@ Run `tasks` with no arguments for an interactive TUI. Full walkthrough:
 ## Features
 
 - **To Do · In Progress · Done**, each column stretching with the window
+- **Compact Omarchy bar panel** — quick-add, mark one done, or open the board
+  without leaving the desktop
 - **Drag-only completion** — no key moves a task between columns
 - **Priority** shown by title colour plus a clickable dot
 - **Follows your Omarchy theme** — reads `colors.toml` and recolours live when
@@ -132,9 +150,8 @@ crash can never leave a half-written file. If the store is ever unreadable, both
 the GUI and CLI move it aside to `tasks.json.corrupt-<stamp>` instead of
 overwriting it, then start from an empty board — nothing is lost.
 
-> **Note:** the GUI reads the store once, when it starts. If you edit tasks from
-> the CLI while the GUI is open, quit and relaunch the GUI to see the change —
-> otherwise the next GUI edit wins.
+> The GUI watches the store and reloads an external change, so edits from the
+> CLI or the bar panel appear in an open board without relaunching it.
 
 ## Uninstall
 
@@ -154,9 +171,9 @@ make test       # run the whole suite
 make install    # per-user install into ~/.local/bin
 ```
 
-The suite covers storage, the CLI, CLI/GUI interop, and the GUI itself, which
-runs **156 embedded checks** driving its real handlers. GUI tests skip cleanly
-on a headless machine.
+The suite covers storage, the CLI, CLI/GUI interop, the bar-widget manifest and
+the GUI itself, which runs **160 embedded checks** driving its real handlers.
+GUI tests skip cleanly on a headless machine.
 
 ## Feedback & contributing
 

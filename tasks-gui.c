@@ -29,7 +29,7 @@
 #include <unistd.h>
 
 #define APP_ID  "org.omarchy.tasks"
-#define VERSION "1.2.0"   /* keep in sync with tasks.py */
+#define VERSION "1.3.0"   /* keep in sync with tasks.py */
 
 /* ---- model ------------------------------------------------------------ */
 
@@ -118,6 +118,9 @@ struct App {
     gboolean search_active;
     GPtrArray *popovers;
     char *data_path;
+    gchar *store_text;       /* exact bytes last read from / written to disk */
+    GFileMonitor *store_mon;
+    guint store_reload_timer;
     gboolean selftest;
     gint selftest_fail;
     /* config.ini */
@@ -305,15 +308,15 @@ static Task *task_new(App *a, const char *title, gint prio, const char *due,
 
 /* ---- storage (jansson) ------------------------------------------------ */
 
-/* Append every task in `root` to a->store.tasks and set next_id. The caller
-   must pass an empty tasks array and is responsible for freeing any previous
-   tasks — load_store() does this at startup, and undo swaps in a fresh array
-   before rebuilding the UI (so old Task* are freed only after their rows have
-   been torn down). */
-static void store_append_json(App *a, json_t *root) {
+/* Append every task in `root` to `s` and set next_id. The caller must pass an
+   empty tasks array and is responsible for freeing any previous tasks —
+   load_store() does this at startup, undo swaps in a fresh array before
+   rebuilding the UI, and the external-change reload builds a new store before
+   swapping it in (so old Task* are freed only after their rows are gone). */
+static void store_append_json(Store *s, App *a, json_t *root) {
     json_t *nid = json_object_get(root, "next_id");
-    a->store.next_id = json_is_integer(nid) ? (gint)json_integer_value(nid) : 1;
-    if (a->store.next_id < 1) a->store.next_id = 1;
+    s->next_id = json_is_integer(nid) ? (gint)json_integer_value(nid) : 1;
+    if (s->next_id < 1) s->next_id = 1;
     json_t *tasks = json_object_get(root, "tasks");
     if (!json_is_array(tasks)) return;
     size_t i;
@@ -332,10 +335,10 @@ static void store_append_json(App *a, json_t *root) {
         const char *cre = json_string_value(json_object_get(j, "created"));
         t->created = cre ? g_strdup(cre) : today_iso();
         t->app = a;
-        g_array_append_val(a->store.tasks, t);
+        g_array_append_val(s->tasks, t);
         /* never hand out an id that is already taken, even if the file's
            next_id was stale (e.g. another writer appended meanwhile) */
-        if (t->id >= a->store.next_id) a->store.next_id = t->id + 1;
+        if (t->id >= s->next_id) s->next_id = t->id + 1;
     }
 }
 
@@ -384,19 +387,28 @@ static gchar *backup_corrupt(App *a) {
 
 static gboolean load_store(App *a) {
     json_error_t jerr;
-    json_t *root = json_load_file(a->data_path, JSON_PRESERVE_ORDER, &jerr);
-    if (!root) {
+    gchar *text = NULL;
+    gsize len = 0;
+    if (!g_file_get_contents(a->data_path, &text, &len, NULL)) {
         if (!g_file_test(a->data_path, G_FILE_TEST_EXISTS)) return TRUE;
+        g_warning("tasks: could not read store %s", a->data_path);
+        return FALSE;
+    }
+    json_t *root = json_loads(text, JSON_PRESERVE_ORDER, &jerr);
+    if (!root) {
         g_autofree gchar *bak = backup_corrupt(a);
         if (bak)
             g_warning("tasks: unreadable store backed up to %s (%s)",
                       bak, jerr.text);
         else
             g_warning("tasks: json parse error: %s", jerr.text);
+        g_free(text);
         return FALSE;
     }
-    store_append_json(a, root);
+    store_append_json(&a->store, a, root);
     json_decref(root);
+    g_free(a->store_text);
+    a->store_text = g_steal_pointer(&text);
     return TRUE;
 }
 
@@ -427,9 +439,16 @@ static gboolean save_store(App *a) {
     }
     if (ok && fsync(fd) != 0) ok = FALSE;
     if (close(fd) != 0) ok = FALSE;
-    g_free(text);
-    if (!ok) { g_unlink(tmp); return FALSE; }
-    if (g_rename(tmp, a->data_path) != 0) { g_unlink(tmp); return FALSE; }
+    if (!ok) { g_free(text); g_unlink(tmp); return FALSE; }
+    if (g_rename(tmp, a->data_path) != 0) {
+        g_free(text);
+        g_unlink(tmp);
+        return FALSE;
+    }
+    /* Remember exactly what we wrote so the directory monitor can tell our
+       own save apart from a change made by the CLI or another process. */
+    g_free(a->store_text);
+    a->store_text = text;
     return TRUE;
 }
 
@@ -820,7 +839,7 @@ static gboolean undo_perform(App *a) {
     close_all_popovers(a);
     GArray *old = a->store.tasks;
     a->store.tasks = g_array_new(FALSE, FALSE, sizeof(Task *));
-    store_append_json(a, root);
+    store_append_json(&a->store, a, root);
     json_decref(root);
     rebuild_all(a);
     for (guint i = 0; i < old->len; i++)
@@ -1255,7 +1274,10 @@ static void row_menu_rename(GtkButton *b, gpointer ud) {
     r->t = t;
     r->row = t->row;
     g_object_add_weak_pointer(G_OBJECT(t->row), (gpointer *)&r->row);
-    g_idle_add(start_rename_idle, r);
+    /* Let the menu popdown finish before stealing focus for the editor;
+       opening it on the very next idle lets the closing popover take focus
+       back and immediately trigger the focus-leave commit. */
+    g_timeout_add(80, start_rename_idle, r);
 }
 
 static void row_menu_due(GtkButton *b, gpointer ud) {
@@ -1903,6 +1925,84 @@ static void rebuild_all(App *a) {
     for (gint i = 0; i < 3; i++)
         if (a->col[i]->add_row) cancel_add_row(a->col[i]);
     for (gint i = 0; i < 3; i++) rebuild_column(a->col[i]);
+}
+
+/* ---- live store reload --------------------------------------------------- */
+
+/* Read tasks.json again and swap it in only when its bytes differ from what
+   this process last read or wrote. The CLI and the bar panel are separate
+   writers; without this an open board would keep stale tasks in memory and
+   its next save would silently undo their changes.
+
+   Returns TRUE when the in-memory store was replaced. */
+static gboolean store_reload_now(gpointer ud) {
+    App *a = ud;
+    a->store_reload_timer = 0;
+
+    gchar *text = NULL;
+    gsize len = 0;
+    if (!g_file_get_contents(a->data_path, &text, &len, NULL)) return FALSE;
+    if (a->store_text && g_strcmp0(a->store_text, text) == 0) {
+        g_free(text);
+        return FALSE;
+    }
+
+    json_error_t jerr;
+    json_t *root = json_loads(text, JSON_PRESERVE_ORDER, &jerr);
+    if (!root) {
+        g_warning("tasks: ignored invalid external store change: %s", jerr.text);
+        g_free(text);
+        return FALSE;
+    }
+
+    Store next = { .tasks = g_array_new(FALSE, FALSE, sizeof(Task *)),
+                   .next_id = 1 };
+    store_append_json(&next, a, root);
+    json_decref(root);
+
+    /* Rebuild before freeing the old Task pointers: clear_column_rows() writes
+       through them, and every row must be gone before the memory disappears. */
+    close_all_popovers(a);
+    GArray *old = a->store.tasks;
+    a->store = next;
+    rebuild_all(a);
+    for (guint i = 0; i < old->len; i++)
+        task_free(g_array_index(old, Task *, i));
+    g_array_free(old, TRUE);
+
+    g_free(a->store_text);
+    a->store_text = text;
+    return TRUE;
+}
+
+static gboolean store_reload_timer_cb(gpointer ud) {
+    store_reload_now(ud);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_store_dir_changed(GFileMonitor *mon, GFile *file, GFile *other,
+                                 GFileMonitorEvent ev, gpointer ud) {
+    (void)mon;
+    (void)other;
+    (void)ev;
+    App *a = ud;
+    if (a->store_reload_timer) return;
+    g_autofree gchar *base = g_file_get_basename(file);
+    if (g_strcmp0(base, "tasks.json") != 0) return;
+    /* Saves rename a temp file into place, so wait for the write to settle
+       instead of racing the atomic rename. */
+    a->store_reload_timer = g_timeout_add(150, store_reload_timer_cb, a);
+}
+
+static void store_watch(App *a) {
+    if (a->store_mon) return;
+    g_autofree gchar *dir = g_path_get_dirname(a->data_path);
+    g_autoptr(GFile) folder = g_file_new_for_path(dir);
+    a->store_mon = g_file_monitor_directory(folder, G_FILE_MONITOR_NONE,
+                                            NULL, NULL);
+    if (a->store_mon)
+        g_signal_connect(a->store_mon, "changed",
+                         G_CALLBACK(on_store_dir_changed), a);
 }
 
 /* ---- search -------------------------------------------------------------- */
@@ -3026,15 +3126,21 @@ static void selftest_run(App *a) {
             GtkWidget *box = gtk_popover_get_child(GTK_POPOVER(pop));
             GtkWidget *bren = gtk_widget_get_first_child(box);
             g_signal_emit_by_name(bren, "clicked");
-            for (gint i = 0; i < 40; i++)
+            GtkWidget *e = NULL;
+            for (gint i = 0; i < 200; i++) {
                 while (g_main_context_iteration(NULL, FALSE))
                     ;
-            GtkWidget *e =
-                gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(tmi->row));
+                e = gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(tmi->row));
+                if (GTK_IS_ENTRY(e)) break;
+                g_usleep(1000);
+            }
             CHECK(GTK_IS_ENTRY(e), "menu Rename opens the editor");
-            GtkEventController *kc = gtk_event_controller_key_new();
-            gtk_widget_add_controller(e, kc);
-            rename_key(GTK_EVENT_CONTROLLER_KEY(kc), GDK_KEY_Escape, 0, 0, a);
+            if (GTK_IS_ENTRY(e)) {
+                GtkEventController *kc = gtk_event_controller_key_new();
+                gtk_widget_add_controller(e, kc);
+                rename_key(GTK_EVENT_CONTROLLER_KEY(kc), GDK_KEY_Escape,
+                           0, 0, a);
+            }
 
             open_row_menu(a, tmi, tmi->row);
             pop = g_ptr_array_index(a->popovers, a->popovers->len - 1);
@@ -3276,6 +3382,36 @@ static void selftest_run(App *a) {
         undo_clear(a);
     }
 
+    /* 27. an external write replaces the open board's stale store */
+    {
+        const gchar *external =
+            "{\n"
+            "  \"next_id\": 8,\n"
+            "  \"tasks\": [\n"
+            "    {\n"
+            "      \"id\": 7,\n"
+            "      \"title\": \"from the panel\",\n"
+            "      \"done\": false,\n"
+            "      \"status\": \"progress\",\n"
+            "      \"priority\": \"high\",\n"
+            "      \"due\": null,\n"
+            "      \"created\": \"2026-01-01\"\n"
+            "    }\n"
+            "  ]\n"
+            "}\n";
+        g_file_set_contents(a->data_path, external, -1, NULL);
+        CHECK(store_reload_now(a), "external change reloads the open board");
+        CHECK(a->store.tasks->len == 1 &&
+                  count_status(a, S_PROG) == 1,
+              "external tasks replace the stale in-memory store");
+        Task *ext = a->store.tasks->len ? g_array_index(a->store.tasks,
+                                                       Task *, 0) : NULL;
+        CHECK(ext && g_strcmp0(ext->title, "from the panel") == 0 &&
+                  ext->prio == P_HIGH,
+              "external task fields survive the reload");
+        CHECK(!store_reload_now(a), "unchanged store does not rebuild again");
+    }
+
     g_print("--- %s (%d failures) ---\n",
             a->selftest_fail ? "FAILURES" : "selftest OK", a->selftest_fail);
 #undef CHECK
@@ -3419,6 +3555,10 @@ static void on_activate(GApplication *gapp, gpointer ud) {
     a->undo = g_ptr_array_new_with_free_func(undo_state_free);
     build_window(a);
     rebuild_all(a);
+    /* The embedded selftests drive GTK synchronously; directory-monitor events
+       would interleave with their fixed main-loop pumps. They cover reload
+       explicitly through store_reload_now() instead. */
+    if (!a->selftest) store_watch(a);
     theme_watch(a);
     gtk_window_present(GTK_WINDOW(a->win));
     if (a->notify_due) {
@@ -3457,9 +3597,12 @@ int main(int argc, char **argv) {
     if (a.undo) g_ptr_array_free(a.undo, TRUE);
     if (a.theme_mon) g_object_unref(a.theme_mon);
     if (a.theme_dir_mon) g_object_unref(a.theme_dir_mon);
+    if (a.store_mon) g_object_unref(a.store_mon);
+    if (a.store_reload_timer) g_source_remove(a.store_reload_timer);
     theme_clear(&a.theme);
     g_free(a.font_family);
     g_free(a.data_path);
+    g_free(a.store_text);
     g_free(a.config_path);
     g_free(a.theme_path);
     g_free(a.last_due_notify);

@@ -18,6 +18,7 @@ SRC      = tasks-gui.c
 PREFIX  ?= $(HOME)/.local
 BINDIR   = $(PREFIX)/bin
 ICONDIR  = $(PREFIX)/share/icons/hicolor/scalable/apps
+PLUGINDIR = $(PREFIX)/share/omarchy-tasks/plugin
 
 PKG_CFLAGS := $(shell pkg-config --cflags $(PKGS))
 PKG_LIBS   := $(shell pkg-config --libs $(PKGS))
@@ -42,11 +43,14 @@ install: gui
 	install -Dm755 taskstore.py      $(DESTDIR)$(BINDIR)/taskstore.py
 	install -Dm755 tasks-setup-user  $(DESTDIR)$(BINDIR)/tasks-setup-user
 	install -Dm644 tasks.svg         $(DESTDIR)$(ICONDIR)/org.omarchy.tasks.svg
+	install -Dm644 omarchy-plugin/manifest.json $(DESTDIR)$(PLUGINDIR)/manifest.json
+	install -Dm644 omarchy-plugin/Panel.qml     $(DESTDIR)$(PLUGINDIR)/Panel.qml
 	@echo "Installed to $(BINDIR)."
-	@echo "Now run 'tasks-setup-user' to add the launcher, menu row and keybinding."
+	@echo "Now run 'tasks-setup-user' to add the launcher, menu row, keybinding and bar widget."
 
 uninstall:
 	rm -f $(BINDIR)/tasks-gui $(BINDIR)/tasks $(BINDIR)/taskstore.py $(BINDIR)/tasks-setup-user
+	rm -rf $(DESTDIR)$(PLUGINDIR)
 	@echo "Removed the per-user binaries from $(BINDIR)."
 
 clean:

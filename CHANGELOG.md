@@ -4,10 +4,15 @@ All notable changes to Tasks are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-02
 
 ### Added
 
+- **Compact Omarchy bar panel** (`dexter.tasks`) — click the bar icon for a
+  Wi-Fi/Bluetooth-style popup with quick-add, the active-task list, one-key
+  completion and a shortcut to the full board.
+- **Live store reload** — an open board picks up changes written by the CLI or
+  the bar panel instead of overwriting them on the next save.
 - Screenshots in the README (`docs/`).
 - A `Makefile` (`make`, `make test`, `make install`, `make clean`).
 - This changelog, plus GitHub issue/PR templates, `CONTRIBUTING.md` and
@@ -15,8 +20,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Install now ships and enables the bar widget; `tasks-setup-user` is still
+  idempotent and repairs the widget along with the launcher and keybinding.
 - Install section simplified: one primary path, alternatives collapsed.
 - Copyright and maintainer name updated to **P Ragul**.
+
+### Fixed
+
+- Rename from a card's context menu now waits for the menu to finish closing
+  before opening the editor, so the editor no longer loses focus immediately.
 
 ## [1.2.0] - 2026-10-13
 
@@ -70,7 +82,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Super + Shift + T` keybinding.
 - An Arch `PKGBUILD`.
 
-[Unreleased]: https://github.com/dexter-morgan-oss/omarchy-tasks/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/dexter-morgan-oss/omarchy-tasks/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/dexter-morgan-oss/omarchy-tasks/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/dexter-morgan-oss/omarchy-tasks/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/dexter-morgan-oss/omarchy-tasks/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/dexter-morgan-oss/omarchy-tasks/releases/tag/v1.0.0

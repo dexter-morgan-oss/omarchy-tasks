@@ -6,7 +6,7 @@
 # (including a bare AUR checkout). No reclone needed.
 
 pkgname=tasks-gui
-pkgver=1.2.0
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Minimal 3-column kanban task manager for Omarchy (GTK4 GUI + CLI)"
 arch=('x86_64' 'aarch64')
@@ -32,6 +32,10 @@ package() {
   install -Dm644 taskstore.py     "$pkgdir/usr/lib/omarchy-tasks/taskstore.py"
   install -Dm644 tasks.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.omarchy.tasks.svg"
+  install -Dm644 omarchy-plugin/manifest.json \
+    "$pkgdir/usr/share/omarchy-tasks/plugin/manifest.json"
+  install -Dm644 omarchy-plugin/Panel.qml \
+    "$pkgdir/usr/share/omarchy-tasks/plugin/Panel.qml"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 README.md GUIDE.md \
     -t "$pkgdir/usr/share/doc/$pkgname/"

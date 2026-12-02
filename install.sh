@@ -2,8 +2,8 @@
 # install.sh — build Tasks and install it for the current user.
 #
 # Installs the GUI + CLI/TUI to ~/.local/bin, the app icon to the user icon
-# theme, then wires up the launcher entry, Omarchy menu row and the
-# SUPER+SHIFT+T keybinding (via tasks-setup-user).
+# theme, the Omarchy bar widget to ~/.local/share/omarchy-tasks, then wires up
+# the launcher entry, menu row, keybinding and bar widget (via tasks-setup-user).
 #
 # For a system-wide install instead, use the PKGBUILD:
 #   makepkg -si
@@ -12,6 +12,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="${HOME}/.local/bin"
 ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
+PLUGIN_DIR="${HOME}/.local/share/omarchy-tasks/plugin"
 
 if ! command -v gcc >/dev/null 2>&1; then
   echo "error: gcc is required to build the GUI." >&2
@@ -37,11 +38,14 @@ install -Dm755 "$DIR/tasks.py"         "$BIN/tasks"
 install -Dm755 "$DIR/taskstore.py"     "$BIN/taskstore.py"
 install -Dm755 "$DIR/tasks-setup-user"  "$BIN/tasks-setup-user"
 install -Dm644 "$DIR/tasks.svg"        "$ICON_DIR/org.omarchy.tasks.svg"
+install -Dm644 "$DIR/omarchy-plugin/manifest.json" "$PLUGIN_DIR/manifest.json"
+install -Dm644 "$DIR/omarchy-plugin/Panel.qml"     "$PLUGIN_DIR/Panel.qml"
 
 echo "Installed:"
 echo "  $BIN/tasks-gui   (compiled GTK4 GUI)"
 echo "  $BIN/tasks       (CLI/TUI: tasks add/list/done/rm)"
 echo "  $BIN/tasks-setup-user (re-run to repair desktop integration)"
+echo "  $PLUGIN_DIR (Omarchy bar widget)"
 echo
 
 "$BIN/tasks-setup-user" "$BIN/tasks-gui"

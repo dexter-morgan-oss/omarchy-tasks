@@ -5,6 +5,7 @@
 #   * ~/.local/share/applications/org.omarchy.tasks.desktop
 #   * ~/.config/omarchy/extensions/omarchy-menu.jsonc   (created if absent)
 #   * a SUPER+SHIFT+T binding in ~/.config/hypr/bindings.lua
+#   * the dexter.tasks bar widget in ~/.config/omarchy/plugins and shell.json
 #
 # It is idempotent: running it again changes nothing that is already set up.
 #
@@ -111,7 +112,93 @@ else
   say "      o.bind(\"SUPER + SHIFT + T\", \"Tasks\", \"$LAUNCH\")"
 fi
 
-# --- 4. Reload and validate Hyprland ----------------------------------------
+# --- 4. Omarchy bar widget ---------------------------------------------------
+PLUGIN_ID="dexter.tasks"
+PLUGIN_DEST="$HOME/.config/omarchy/plugins/$PLUGIN_ID"
+PLUGIN_SRC=""
+for candidate in \
+  "${TASKS_PLUGIN_DIR:-}" \
+  "$HOME/.local/share/omarchy-tasks/plugin" \
+  "/usr/share/omarchy-tasks/plugin" \
+  "$(cd "$(dirname "$0")" 2>/dev/null && pwd)/omarchy-plugin"
+do
+  if [[ -n $candidate && -f "$candidate/manifest.json" && -f "$candidate/Panel.qml" ]]; then
+    PLUGIN_SRC="$candidate"
+    break
+  fi
+done
+
+if [[ -n $PLUGIN_SRC ]]; then
+  mkdir -p "$PLUGIN_DEST"
+  install -m644 "$PLUGIN_SRC/manifest.json" "$PLUGIN_DEST/manifest.json"
+  install -m644 "$PLUGIN_SRC/Panel.qml"     "$PLUGIN_DEST/Panel.qml"
+  say "installed $PLUGIN_DEST"
+else
+  say "note: Tasks bar widget files not found; the GUI still works without it."
+fi
+
+SHELL_JSON="$HOME/.config/omarchy/shell.json"
+
+# Insert the widget into shell.json directly when the shell is not running (or
+# does not know about the plugin yet). The shell's IPC is preferred because it
+# also applies the change live.
+enable_plugin_in_json() {
+  python3 - "$SHELL_JSON" <<'PY'
+import json, os, sys
+
+path = sys.argv[1]
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(1)
+
+right = data.setdefault("bar", {}).setdefault("layout", {}).setdefault("right", [])
+if any(isinstance(item, dict) and item.get("id") == "dexter.tasks" for item in right):
+    sys.exit(0)
+
+entry = {"id": "dexter.tasks"}
+for anchor_id in ("omarchy.tray", "omarchy.bluetooth"):
+    for index, item in enumerate(right):
+        if isinstance(item, dict) and item.get("id") == anchor_id:
+            right.insert(index + (1 if anchor_id == "omarchy.tray" else 0), entry)
+            break
+    else:
+        continue
+    break
+else:
+    right.append(entry)
+
+tmp = path + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(data, fh, indent=2)
+    fh.write("\n")
+os.replace(tmp, path)
+PY
+}
+
+if [[ -f $SHELL_JSON ]] && grep -q '"dexter.tasks"' "$SHELL_JSON"; then
+  say "bar widget already enabled"
+elif command -v omarchy >/dev/null 2>&1 && command -v omarchy-shell >/dev/null 2>&1; then
+  omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+  if omarchy plugin enable dexter.tasks --section right --after omarchy.tray >/dev/null 2>&1; then
+    say "enabled the Tasks bar widget"
+  elif [[ -f $SHELL_JSON ]] && enable_plugin_in_json; then
+    say "enabled the Tasks bar widget in $SHELL_JSON"
+    say "restart the shell to load it: omarchy-restart-shell"
+  else
+    say "note: could not enable the bar widget automatically."
+    say "      Run: omarchy plugin enable dexter.tasks --section right"
+  fi
+elif [[ -f $SHELL_JSON ]] && enable_plugin_in_json; then
+  say "enabled the Tasks bar widget in $SHELL_JSON"
+  say "restart the shell to load it: omarchy-restart-shell"
+else
+  say "note: $SHELL_JSON not found; enable the bar widget later with:"
+  say "      omarchy plugin enable dexter.tasks --section right"
+fi
+
+# --- 5. Reload and validate Hyprland ----------------------------------------
 if command -v hyprctl >/dev/null 2>&1 && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
   hyprctl reload >/dev/null 2>&1 || true
   errs="$(hyprctl configerrors 2>/dev/null || true)"
@@ -126,4 +213,5 @@ else
 fi
 
 say ''
-say "Done. Launch Tasks with Super + Shift + T, or type 'tasks' in the launcher."
+say "Done. Launch Tasks with Super + Shift + T, type 'tasks' in the launcher,"
+say "or click the Tasks icon in the bar."
